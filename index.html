@@ -17,8 +17,8 @@
   .score { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; padding: 6px 12px; border-radius: 8px; }
   .score.active { background: rgba(255,255,255,.12); outline: 2px solid #f5c542; }
   .chip { width: 22px; height: 22px; border-radius: 50%; display: inline-block; }
-  .chip.black { background: #111; border: 1px solid #555; }
-  .chip.white { background: #f4f4f4; }
+  .chip.black { background: #d62828; }
+  .chip.white { background: #1e5bd8; }
   #board {
     display: grid; grid-template-columns: repeat(8, 1fr);
     width: min(92vw, 520px); aspect-ratio: 1; gap: 2px;
@@ -40,8 +40,8 @@
     transition: background .25s, transform .25s;
     box-shadow: inset 0 -3px 6px rgba(0,0,0,.35), 0 2px 3px rgba(0,0,0,.4);
   }
-  .disc.black { background: radial-gradient(circle at 35% 30%, #555, #111 60%); }
-  .disc.white { background: radial-gradient(circle at 35% 30%, #fff, #ccc 70%); }
+  .disc.black { background: radial-gradient(circle at 35% 30%, #ff7a7a, #c1121f 60%); }
+  .disc.white { background: radial-gradient(circle at 35% 30%, #7fb2ff, #1746b8 65%); }
   .disc.flip { animation: flip .3s; }
   .disc.last { outline: 3px solid #f5c542; outline-offset: -3px; }
   @keyframes flip { 0% { transform: scaleX(1); } 50% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
@@ -58,15 +58,15 @@
 <body>
   <h1>オセロ</h1>
   <div class="panel">
-    <div class="score" id="score-black"><span class="chip black"></span>黒 <span id="count-black">2</span></div>
-    <div class="score" id="score-white"><span class="chip white"></span>白 <span id="count-white">2</span></div>
+    <div class="score" id="score-black"><span class="chip black"></span>赤 <span id="count-black">2</span></div>
+    <div class="score" id="score-white"><span class="chip white"></span>青 <span id="count-white">2</span></div>
   </div>
   <div id="board"></div>
   <div id="message"></div>
   <div class="controls">
     <select id="mode">
-      <option value="cpu-white">あなた(黒) vs CPU(白)</option>
-      <option value="cpu-black">CPU(黒) vs あなた(白)</option>
+      <option value="cpu-white">あなた(赤) vs CPU(青)</option>
+      <option value="cpu-black">CPU(赤) vs あなた(青)</option>
       <option value="pvp">2人対戦</option>
     </select>
     <select id="level">
@@ -100,7 +100,7 @@ const levelEl = document.getElementById('level');
 let board, turn, history, lastMove, flipped, gameOver, cpuTimer;
 
 const opp = c => c === BLACK ? WHITE : BLACK;
-const name = c => c === BLACK ? '黒' : '白';
+const name = c => c === BLACK ? '赤' : '青';
 const inside = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
 
 function getFlips(b, r, c, color) {
@@ -277,7 +277,7 @@ function render(note = '') {
   document.getElementById('score-white').classList.toggle('active', !gameOver && turn === WHITE);
 
   if (gameOver) {
-    const res = black > white ? '黒の勝ち！' : white > black ? '白の勝ち！' : '引き分け！';
+    const res = black > white ? '赤の勝ち！' : white > black ? '青の勝ち！' : '引き分け！';
     msgEl.textContent = `ゲーム終了 ${black} - ${white}　${res}`;
   } else {
     const who = turn === cpuColor() ? `${name(turn)}（CPU）が考え中…` : `${name(turn)}の番です`;
