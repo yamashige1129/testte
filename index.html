@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>オセロ</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+    background: #1f2a24; color: #eee; padding: 16px;
+  }
+  h1 { margin: 0; font-size: 1.6rem; letter-spacing: .1em; }
+  .panel { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  .score { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; padding: 6px 12px; border-radius: 8px; }
+  .score.active { background: rgba(255,255,255,.12); outline: 2px solid #f5c542; }
+  .chip { width: 22px; height: 22px; border-radius: 50%; display: inline-block; }
+  .chip.black { background: #111; border: 1px solid #555; }
+  .chip.white { background: #f4f4f4; }
+  #board {
+    display: grid; grid-template-columns: repeat(8, 1fr);
+    width: min(92vw, 520px); aspect-ratio: 1; gap: 2px;
+    background: #0b3d1e; padding: 6px; border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  }
+  .cell {
+    background: #138a3e; position: relative; cursor: default;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cell.valid { cursor: pointer; }
+  .cell.valid::after {
+    content: ""; width: 26%; height: 26%; border-radius: 50%;
+    background: rgba(0,0,0,.25);
+  }
+  .cell.valid:hover { background: #18a14a; }
+  .disc {
+    width: 82%; height: 82%; border-radius: 50%;
+    transition: background .25s, transform .25s;
+    box-shadow: inset 0 -3px 6px rgba(0,0,0,.35), 0 2px 3px rgba(0,0,0,.4);
+  }
+  .disc.black { background: radial-gradient(circle at 35% 30%, #555, #111 60%); }
+  .disc.white { background: radial-gradient(circle at 35% 30%, #fff, #ccc 70%); }
+  .disc.flip { animation: flip .3s; }
+  .disc.last { outline: 3px solid #f5c542; outline-offset: -3px; }
+  @keyframes flip { 0% { transform: scaleX(1); } 50% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
+  #message { min-height: 1.5em; font-size: 1.1rem; text-align: center; }
+  .controls { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; align-items: center; }
+  button, select {
+    font: inherit; padding: 8px 16px; border-radius: 8px; border: none;
+    background: #f5c542; color: #222; cursor: pointer; font-weight: bold;
+  }
+  select { background: #eee; font-weight: normal; }
+  button:hover { filter: brightness(1.1); }
+</style>
+</head>
+<body>
+  <h1>オセロ</h1>
+  <div class="panel">
+    <div class="score" id="score-black"><span class="chip black"></span>黒 <span id="count-black">2</span></div>
+    <div class="score" id="score-white"><span class="chip white"></span>白 <span id="count-white">2</span></div>
+  </div>
+  <div id="board"></div>
+  <div id="message"></div>
+  <div class="controls">
+    <select id="mode">
+      <option value="cpu-white">あなた(黒) vs CPU(白)</option>
+      <option value="cpu-black">CPU(黒) vs あなた(白)</option>
+      <option value="pvp">2人対戦</option>
+    </select>
+    <select id="level">
+      <option value="1">CPU: よわい</option>
+      <option value="2" selected>CPU: ふつう</option>
+      <option value="3">CPU: つよい</option>
+    </select>
+    <button id="undo">待った</button>
+    <button id="reset">新しいゲーム</button>
+  </div>
+
+<script>
+const EMPTY = 0, BLACK = 1, WHITE = 2;
+const DIRS = [[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+const WEIGHTS = [
+  [100,-20, 10,  5,  5, 10,-20,100],
+  [-20,-50, -2, -2, -2, -2,-50,-20],
+  [ 10, -2,  1,  1,  1,  1, -2, 10],
+  [  5, -2,  1,  0,  0,  1, -2,  5],
+  [  5, -2,  1,  0,  0,  1, -2,  5],
+  [ 10, -2,  1,  1,  1,  1, -2, 10],
+  [-20,-50, -2, -2, -2, -2,-50,-20],
+  [100,-20, 10,  5,  5, 10,-20,100],
+];
+
+const boardEl = document.getElementById('board');
+const msgEl = document.getElementById('message');
+const modeEl = document.getElementById('mode');
+const levelEl = document.getElementById('level');
+
+let board, turn, history, lastMove, flipped, gameOver, cpuTimer;
+
+const opp = c => c === BLACK ? WHITE : BLACK;
+const name = c => c === BLACK ? '黒' : '白';
+const inside = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
+function getFlips(b, r, c, color) {
+  if (b[r][c] !== EMPTY) return [];
+  const result = [];
+  for (const [dr, dc] of DIRS) {
+    const line = [];
+    let y = r + dr, x = c + dc;
+    while (inside(y, x) && b[y][x] === opp(color)) { line.push([y, x]); y += dr; x += dc; }
+    if (line.length && inside(y, x) && b[y][x] === color) result.push(...line);
+  }
+  return result;
+}
+
+function validMoves(b, color) {
+  const moves = [];
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++) {
+      const f = getFlips(b, r, c, color);
+      if (f.length) moves.push({ r, c, flips: f });
+    }
+  return moves;
+}
+
+function applyMove(b, move, color) {
+  const nb = b.map(row => row.slice());
+  nb[move.r][move.c] = color;
+  for (const [y, x] of move.flips) nb[y][x] = color;
+  return nb;
+}
+
+function count(b) {
+  let black = 0, white = 0;
+  for (const row of b) for (const v of row) { if (v === BLACK) black++; else if (v === WHITE) white++; }
+  return { black, white };
+}
+
+function cpuColor() {
+  const m = modeEl.value;
+  return m === 'cpu-white' ? WHITE : m === 'cpu-black' ? BLACK : null;
+}
+
+// ---------- CPU ----------
+function evaluate(b, color) {
+  let score = 0;
+  const empties = b.flat().filter(v => v === EMPTY).length;
+  if (empties < 12) {
+    const { black, white } = count(b);
+    return (color === BLACK ? black - white : white - black) * 10;
+  }
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++) {
+      if (b[r][c] === color) score += WEIGHTS[r][c];
+      else if (b[r][c] === opp(color)) score -= WEIGHTS[r][c];
+    }
+  const mob = validMoves(b, color).length - validMoves(b, opp(color)).length;
+  return score + mob * 5;
+}
+
+function minimax(b, depth, color, me, alpha, beta) {
+  const moves = validMoves(b, color);
+  if (depth === 0) return evaluate(b, me);
+  if (!moves.length) {
+    if (!validMoves(b, opp(color)).length) {
+      const { black, white } = count(b);
+      const d = me === BLACK ? black - white : white - black;
+      return d > 0 ? 10000 + d : d < 0 ? -10000 + d : 0;
+    }
+    return minimax(b, depth - 1, opp(color), me, alpha, beta);
+  }
+  if (color === me) {
+    let best = -Infinity;
+    for (const m of moves) {
+      best = Math.max(best, minimax(applyMove(b, m, color), depth - 1, opp(color), me, alpha, beta));
+      alpha = Math.max(alpha, best);
+      if (alpha >= beta) break;
+    }
+    return best;
+  } else {
+    let best = Infinity;
+    for (const m of moves) {
+      best = Math.min(best, minimax(applyMove(b, m, color), depth - 1, opp(color), me, alpha, beta));
+      beta = Math.min(beta, best);
+      if (alpha >= beta) break;
+    }
+    return best;
+  }
+}
+
+function chooseMove(color) {
+  const moves = validMoves(board, color);
+  const level = +levelEl.value;
+  if (level === 1) {
+    // ランダム寄り：たまに一番多く返せる手
+    if (Math.random() < 0.5) return moves[Math.floor(Math.random() * moves.length)];
+    return moves.reduce((a, m) => m.flips.length > a.flips.length ? m : a);
+  }
+  const depth = level === 2 ? 2 : 5;
+  let best = null, bestScore = -Infinity;
+  for (const m of moves) {
+    const s = minimax(applyMove(board, m, color), depth - 1, opp(color), color, -Infinity, Infinity) + Math.random();
+    if (s > bestScore) { bestScore = s; best = m; }
+  }
+  return best;
+}
+
+// ---------- Game flow ----------
+function newGame() {
+  clearTimeout(cpuTimer);
+  board = Array.from({ length: 8 }, () => Array(8).fill(EMPTY));
+  board[3][3] = WHITE; board[4][4] = WHITE;
+  board[3][4] = BLACK; board[4][3] = BLACK;
+  turn = BLACK; history = []; lastMove = null; flipped = []; gameOver = false;
+  advance();
+}
+
+function play(move) {
+  history.push({ board: board.map(r => r.slice()), turn, lastMove });
+  board = applyMove(board, move, turn);
+  lastMove = [move.r, move.c];
+  flipped = move.flips;
+  turn = opp(turn);
+  advance();
+}
+
+function advance() {
+  let note = '';
+  if (!validMoves(board, turn).length) {
+    if (!validMoves(board, opp(turn)).length) {
+      gameOver = true;
+    } else {
+      note = `${name(turn)}は置ける場所がないためパスです。`;
+      turn = opp(turn);
+    }
+  }
+  render(note);
+  if (!gameOver && turn === cpuColor()) {
+    cpuTimer = setTimeout(() => {
+      const m = chooseMove(turn);
+      if (m) play(m);
+    }, 500);
+  }
+}
+
+function render(note = '') {
+  const moves = gameOver ? [] : validMoves(board, turn);
+  const humanTurn = !gameOver && turn !== cpuColor();
+  boardEl.innerHTML = '';
+  const flipSet = new Set(flipped.map(([y, x]) => y * 8 + x));
+  for (let r = 0; r < 8; r++)
+    for (let c = 0; c < 8; c++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      const v = board[r][c];
+      if (v !== EMPTY) {
+        const d = document.createElement('div');
+        d.className = 'disc ' + (v === BLACK ? 'black' : 'white');
+        if (flipSet.has(r * 8 + c)) d.classList.add('flip');
+        if (lastMove && lastMove[0] === r && lastMove[1] === c) d.classList.add('last');
+        cell.appendChild(d);
+      } else if (humanTurn) {
+        const m = moves.find(m => m.r === r && m.c === c);
+        if (m) {
+          cell.classList.add('valid');
+          cell.addEventListener('click', () => play(m));
+        }
+      }
+      boardEl.appendChild(cell);
+    }
+  const { black, white } = count(board);
+  document.getElementById('count-black').textContent = black;
+  document.getElementById('count-white').textContent = white;
+  document.getElementById('score-black').classList.toggle('active', !gameOver && turn === BLACK);
+  document.getElementById('score-white').classList.toggle('active', !gameOver && turn === WHITE);
+
+  if (gameOver) {
+    const res = black > white ? '黒の勝ち！' : white > black ? '白の勝ち！' : '引き分け！';
+    msgEl.textContent = `ゲーム終了 ${black} - ${white}　${res}`;
+  } else {
+    const who = turn === cpuColor() ? `${name(turn)}（CPU）が考え中…` : `${name(turn)}の番です`;
+    msgEl.textContent = (note ? note + ' ' : '') + who;
+  }
+}
+
+function undo() {
+  if (!history.length) return;
+  clearTimeout(cpuTimer);
+  const cpu = cpuColor();
+  // CPU戦ではプレイヤーの手番まで戻す
+  let state;
+  do {
+    state = history.pop();
+  } while (cpu && state.turn === cpu && history.length);
+  if (cpu && state.turn === cpu) { newGame(); return; }
+  board = state.board; turn = state.turn; lastMove = state.lastMove; flipped = []; gameOver = false;
+  render();
+}
+
+document.getElementById('reset').addEventListener('click', newGame);
+document.getElementById('undo').addEventListener('click', undo);
+modeEl.addEventListener('change', newGame);
+
+newGame();
+</script>
+</body>
+</html>
